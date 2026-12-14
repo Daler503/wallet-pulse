@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Статистика — Wallet Pulse</title>
+    <script src="https://jsdelivr.net"></script>
+    <style>
+        body { font-family: Verdana, sans-serif; background: #e8f4f2; margin: 30px; color: #1b3b36; }
+        .container { max-width: 900px; margin: 0 auto; background: #ffffff; padding: 25px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        h2, h3 { color: #0e6251; border-bottom: 2px solid #1abc9c; padding-bottom: 8px; }
+        .charts-grid { display: flex; flex-wrap: wrap; gap: 25px; margin-top: 20px; }
+        .chart-card { flex: 1; min-width: 350px; border: 1px solid #d5e8e4; padding: 15px; border-radius: 8px; }
+        .filter-panel { background: #f2fbf9; padding: 10px; border-radius: 6px; margin-bottom: 15px; }
+        .btn-add { background: #16a085; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>Статистика расходов</h2>
+            <a href="/" style="color: #16a085; text-decoration: none; font-weight: bold;">← Назад к журналу</a>
+        </div>
+
+        <div class="charts-grid">
+            <div class="chart-card">
+                <h3>Расходы по категориям</h3>
+                <div class="filter-panel">
+                    <label>От: <input type="date" id="dateFrom"></label>
+                    <label>До: <input type="date" id="dateTo"></label>
+                    <button class="btn-add" onclick="loadCategoryChart()">Обновить</button>
+                </div>
+                <canvas id="categoryChart"></canvas>
+            </div>
+
+            <div class="chart-card">
+                <h3>Расходы по месяцам</h3>
+                <div class="filter-panel">
+                    <label>Год: <input type="number" id="yearInput" value="2026" style="width: 80px;"></label>
+                    <button class="btn-add" onclick="loadMonthChart()">Обновить</button>
+                </div>
+                <canvas id="monthChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let catChart = null;
+        let monthChart = null;
+
+        async function loadCategoryChart() {
+            const from = document.getElementById('dateFrom').value;
+            const to = document.getElementById('dateTo').value;
+            
+            const res = await fetch(`/api/stats/by-category?from=${from}&to=${to}`);
+            const data = await res.json();
+
+            const labels = data.map(item => item.category);
+            const totals = data.map(item => item.total);
+
+            const ctx = document.getElementById('categoryChart').getContext('2d');
+            if (catChart) catChart.destroy();
+
+            catChart = new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: totals,
+                        backgroundColor: ['#16a085', '#2ecc71', '#3498db', '#f39c12', '#9b59b6']
+                    }]
+                }
+            });
+        }
+
+        async function loadMonthChart() {
+            const year = document.getElementById('yearInput').value;
+
+            const res = await fetch(`/api/stats/by-month?year=${year}`);
+            const data = await res.json();
+
+            const labels = data.map(item => item.month);
+            const totals = data.map(item => item.total);
+
+            const ctx = document.getElementById('monthChart').getContext('2d');
+            if (monthChart) monthChart.destroy();
+
+            monthChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Сумма трат (руб.)',
+                        data: totals,
+                        backgroundColor: '#16a085'
+                    }]
+                }
+            });
+        }
+
+        loadCategoryChart();
+        loadMonthChart();
+    </script>
+</body>
+</html>

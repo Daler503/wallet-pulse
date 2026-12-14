@@ -130,3 +130,72 @@ func (r *RecordRepository) Delete(id int, userID int) error {
 	_, err := r.db.Exec("DELETE FROM records WHERE id = ? AND user_id = ?", id, userID)
 	return err
 }
+
+func (r *RecordRepository) GetStatsByCategory(userID int, dateFrom string, dateTo string) ([]models.CategoryStat, error) {
+	query := `
+		SELECT c.name, SUM(r.price)
+		FROM records r
+		JOIN categories c ON r.category_id = c.id
+		WHERE r.user_id = ?
+	`
+	args := []any{userID}
+
+	if dateFrom != "" {
+		query += " AND r.day >= ?"
+		args = append(args, dateFrom)
+	}
+	if dateTo != "" {
+		query += " AND r.day <= ?"
+		args = append(args, dateTo)
+	}
+
+	query += " GROUP BY c.name ORDER BY SUM(r.price) DESC"
+
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var stats []models.CategoryStat
+	for rows.Next() {
+		var s models.CategoryStat
+		if err := rows.Scan(&s.Category, &s.Total); err != nil {
+			return nil, err
+		}
+		stats = append(stats, s)
+	}
+	return stats, nil
+}
+
+func (r *RecordRepository) GetStatsByMonth(userID int, year string) ([]models.MonthStat, error) {
+	query := `
+		SELECT substr(r.day, 1, 7) AS month, SUM(r.price)
+		FROM records r
+		WHERE r.user_id = ?
+	`
+	args := []any{userID}
+
+	if year != "" {
+		query += " AND substr(r.day, 1, 4) = ?"
+		args = append(args, year)
+	}
+
+	query += " GROUP BY month ORDER BY month ASC"
+
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var stats []models.MonthStat
+	for rows.Next() {
+		var s models.MonthStat
+		if err := rows.Scan(&s.Month, &s.Total); err != nil {
+			return nil, err
+		}
+		stats = append(stats, s)
+	}
+	return stats, nil
+}
