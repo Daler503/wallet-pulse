@@ -5,6 +5,13 @@
     <label>Сумма (руб.):</label><br>
     <input type="number" step="0.01" name="price" required placeholder="350.00"><br>
 
+    <label>Категория:</label><br>
+    <select name="category_id" required>
+        {{range .Categories}}
+            <option value="{{.ID}}">{{.Name}}</option>
+        {{end}}
+    </select><br>
+
     <label>На что потрачено:</label><br>
     <input type="text" name="item" required placeholder="Продукты в магазине"><br>
 
@@ -14,20 +21,44 @@
     <button type="submit" class="btn-add">Сохранить</button>
 </form>
 
+<h3>Фильтрация трат</h3>
+<form action="/" method="GET" class="filter-box">
+    <label>Категория:</label>
+    <select name="category">
+        <option value="">Все категории</option>
+        {{range .Categories}}
+            <option value="{{.ID}}" {{if eq (printf "%d" .ID) $.SelectedCategory}}selected{{end}}>
+                {{.Name}}
+            </option>
+        {{end}}
+    </select>
+
+    <label>От:</label>
+    <input type="date" name="from" value="{{.DateFrom}}">
+
+    <label>До:</label>
+    <input type="date" name="to" value="{{.DateTo}}">
+
+    <button type="submit" class="btn-add">Найти</button>
+    <a href="/">Сбросить</a>
+</form>
+
 <h3>Список текущих трат</h3>
 <table>
     <thead>
         <tr>
             <th>Сумма</th>
+            <th>Категория</th>
             <th>Покупка</th>
             <th>Дата</th>
             <th>Удаление</th>
         </tr>
     </thead>
     <tbody>
-        {{range .}}
+        {{range .Records}}
         <tr>
             <td>{{.Price}} руб.</td>
+            <td>{{.CategoryName}}</td>
             <td>{{.Item}}</td>
             <td>{{.Day}}</td>
             <td>
@@ -39,7 +70,7 @@
         </tr>
         {{else}}
         <tr>
-            <td colspan="4" style="text-align: center; color: #7f8c8d;">Пока нет ни одной записи.</td>
+            <td colspan="5" style="text-align: center; color: #7f8c8d;">Записей не найдено.</td>
         </tr>
         {{end}}
     </tbody>
