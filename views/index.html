@@ -1,5 +1,11 @@
 {{define "content"}}
 
+<div style="text-align: right; margin-bottom: 10px;">
+    <form action="/logout" method="POST" style="display:inline;">
+        <button type="submit" class="btn-remove">Выйти из аккаунта</button>
+    </form>
+</div>
+
 <h3>Добавить новую трату</h3>
 <form action="/" method="POST">
     <label>Сумма (руб.):</label><br>

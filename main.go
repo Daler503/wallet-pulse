@@ -20,6 +20,19 @@ func main() {
 	defer db.Close()
 
 	_, err = db.Exec(`
+	CREATE TABLE IF NOT EXISTS users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		email TEXT NOT NULL UNIQUE,
+		password_hash TEXT NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS sessions (
+		session_id TEXT PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		expires_at TEXT NOT NULL,
+		FOREIGN KEY (user_id) REFERENCES users(id)
+	);
+
 	CREATE TABLE IF NOT EXISTS categories (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		name TEXT NOT NULL UNIQUE
@@ -34,10 +47,12 @@ func main() {
 
 	CREATE TABLE IF NOT EXISTS records (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL,
 		price REAL,
 		item TEXT,
 		day TEXT,
 		category_id INTEGER,
+		FOREIGN KEY (user_id) REFERENCES users(id),
 		FOREIGN KEY (category_id) REFERENCES categories(id)
 	);`)
 	if err != nil {
@@ -50,9 +65,12 @@ func main() {
 	repo := repository.NewRecordRepository(db)
 	h := handlers.NewRecordHandler(repo, tpl)
 
-	http.HandleFunc("/", h.Index)
-	http.HandleFunc("/remove", h.Remove)
+	http.HandleFunc("/register", h.Register)
+	http.HandleFunc("/login", h.Login)
+	http.HandleFunc("/logout", h.Logout)
+	http.HandleFunc("/", h.AuthMiddleware(h.Index))
+	http.HandleFunc("/remove", h.AuthMiddleware(h.Remove))
 
-	fmt.Println("Сервер четвертого этапа запущен на http://localhost:8080")
+	fmt.Println("Сервер пятого этапа запущен на http://localhost:8080")
 	_ = http.ListenAndServe(":8080", nil)
 }

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"time"
 	"wallet-pulse/internal/models"
 )
 
@@ -11,6 +12,50 @@ type RecordRepository struct {
 
 func NewRecordRepository(db *sql.DB) *RecordRepository {
 	return &RecordRepository{db: db}
+}
+
+func (r *RecordRepository) CreateUser(email string, passwordHash string) error {
+	_, err := r.db.Exec("INSERT INTO users (email, password_hash) VALUES (?, ?)", email, passwordHash)
+	return err
+}
+
+func (r *RecordRepository) GetUserByEmail(email string) (models.User, error) {
+	var u models.User
+	err := r.db.QueryRow("SELECT id, email, password_hash FROM users WHERE email = ?", email).
+		Scan(&u.ID, &u.Email, &u.PasswordHash)
+	return u, err
+}
+
+func (r *RecordRepository) CreateSession(sessionID string, userID int, expiresAt time.Time) error {
+	_, err := r.db.Exec(
+		"INSERT INTO sessions (session_id, user_id, expires_at) VALUES (?, ?, ?)",
+		sessionID, userID, expiresAt.Format(time.RFC3339),
+	)
+	return err
+}
+
+func (r *RecordRepository) GetUserIDBySession(sessionID string) (int, error) {
+	var userID int
+	var expiresStr string
+
+	err := r.db.QueryRow("SELECT user_id, expires_at FROM sessions WHERE session_id = ?", sessionID).
+		Scan(&userID, &expiresStr)
+	if err != nil {
+		return 0, err
+	}
+
+	expiresAt, err := time.Parse(time.RFC3339, expiresStr)
+	if err != nil || time.Now().After(expiresAt) {
+		_ = r.DeleteSession(sessionID)
+		return 0, sql.ErrNoRows
+	}
+
+	return userID, nil
+}
+
+func (r *RecordRepository) DeleteSession(sessionID string) error {
+	_, err := r.db.Exec("DELETE FROM sessions WHERE session_id = ?", sessionID)
+	return err
 }
 
 func (r *RecordRepository) GetAllCategories() ([]models.Category, error) {
@@ -31,14 +76,14 @@ func (r *RecordRepository) GetAllCategories() ([]models.Category, error) {
 	return categories, nil
 }
 
-func (r *RecordRepository) GetAll(categoryID string, dateFrom string, dateTo string) ([]models.Record, error) {
+func (r *RecordRepository) GetAll(userID int, categoryID string, dateFrom string, dateTo string) ([]models.Record, error) {
 	query := `
-		SELECT r.id, r.price, r.item, r.day, r.category_id, c.name
+		SELECT r.id, r.user_id, r.price, r.item, r.day, r.category_id, c.name
 		FROM records r
 		JOIN categories c ON r.category_id = c.id
-		WHERE 1=1
+		WHERE r.user_id = ?
 	`
-	var args []any
+	args := []any{userID}
 
 	if categoryID != "" {
 		query += " AND r.category_id = ?"
@@ -64,7 +109,7 @@ func (r *RecordRepository) GetAll(categoryID string, dateFrom string, dateTo str
 	var list []models.Record
 	for rows.Next() {
 		var rec models.Record
-		err := rows.Scan(&rec.ID, &rec.Price, &rec.Item, &rec.Day, &rec.CategoryID, &rec.CategoryName)
+		err := rows.Scan(&rec.ID, &rec.UserID, &rec.Price, &rec.Item, &rec.Day, &rec.CategoryID, &rec.CategoryName)
 		if err != nil {
 			return nil, err
 		}
@@ -73,15 +118,15 @@ func (r *RecordRepository) GetAll(categoryID string, dateFrom string, dateTo str
 	return list, nil
 }
 
-func (r *RecordRepository) Create(price float64, item string, day string, categoryID int) error {
+func (r *RecordRepository) Create(userID int, price float64, item string, day string, categoryID int) error {
 	_, err := r.db.Exec(
-		"INSERT INTO records (price, item, day, category_id) VALUES (?, ?, ?, ?)",
-		price, item, day, categoryID,
+		"INSERT INTO records (user_id, price, item, day, category_id) VALUES (?, ?, ?, ?, ?)",
+		userID, price, item, day, categoryID,
 	)
 	return err
 }
 
-func (r *RecordRepository) Delete(id int) error {
-	_, err := r.db.Exec("DELETE FROM records WHERE id = ?", id)
+func (r *RecordRepository) Delete(id int, userID int) error {
+	_, err := r.db.Exec("DELETE FROM records WHERE id = ? AND user_id = ?", id, userID)
 	return err
 }
