@@ -3,11 +3,14 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"wallet-pulse/internal/models"
 	"wallet-pulse/internal/repository"
@@ -15,71 +18,88 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-type contextKey string
+type ctxKey string
 
-const userIDKey contextKey = "userID"
+const uidKey ctxKey = "userID"
 
 type RecordHandler struct {
 	Repo *repository.RecordRepository
 	Tpl  *template.Template
 }
 
-type IndexPageData struct {
+type HomeViewData struct {
 	Records          []models.Record
 	Categories       []models.Category
 	SelectedCategory string
 	DateFrom         string
 	DateTo           string
+	ErrText          string
+	ValPrice         string
+	ValItem          string
+	ValDay           string
+	ValCatID         int
 }
 
 func NewRecordHandler(repo *repository.RecordRepository, tpl *template.Template) *RecordHandler {
 	return &RecordHandler{Repo: repo, Tpl: tpl}
 }
 
-func generateSessionID() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+func makeToken() string {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
 }
 
 func (h *RecordHandler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("session_id")
+		c, err := r.Cookie("session_id")
 		if err != nil {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 
-		userID, err := h.Repo.GetUserIDBySession(cookie.Value)
+		uid, err := h.Repo.GetUserIDBySession(c.Value)
 		if err != nil {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 
-		ctx := context.WithValue(r.Context(), userIDKey, userID)
+		ctx := context.WithValue(r.Context(), uidKey, uid)
 		next(w, r.WithContext(ctx))
 	}
 }
 
 func (h *RecordHandler) Register(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "GET" {
+	if r.Method == http.MethodGet {
 		_ = h.Tpl.ExecuteTemplate(w, "register.html", nil)
 		return
 	}
 
-	if r.Method == "POST" {
-		email := r.FormValue("email")
-		password := r.FormValue("password")
+	if r.Method == http.MethodPost {
+		mail := strings.TrimSpace(r.FormValue("email"))
+		pass := r.FormValue("password")
 
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			_ = h.Tpl.ExecuteTemplate(w, "register.html", "Ошибка обработки пароля")
+		if mail == "" || !strings.Contains(mail, "@") {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "register.html", "Укажите корректный email")
 			return
 		}
 
-		err = h.Repo.CreateUser(email, string(hash))
+		if len(pass) < 6 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "register.html", "Пароль должен содержать минимум 6 символов")
+			return
+		}
+
+		hashed, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.DefaultCost)
 		if err != nil {
-			_ = h.Tpl.ExecuteTemplate(w, "register.html", "Пользователь с таким email уже существует")
+			http.Error(w, "Ошибка сервера", http.StatusInternalServerError)
+			return
+		}
+
+		if err := h.Repo.CreateUser(mail, string(hashed)); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "register.html", "Такой email уже зарегистрирован")
 			return
 		}
 
@@ -88,35 +108,45 @@ func (h *RecordHandler) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RecordHandler) Login(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "GET" {
+	if r.Method == http.MethodGet {
 		_ = h.Tpl.ExecuteTemplate(w, "login.html", nil)
 		return
 	}
 
-	if r.Method == "POST" {
-		email := r.FormValue("email")
-		password := r.FormValue("password")
+	if r.Method == http.MethodPost {
+		mail := strings.TrimSpace(r.FormValue("email"))
+		pass := r.FormValue("password")
 
-		user, err := h.Repo.GetUserByEmail(email)
-		if err != nil {
-			_ = h.Tpl.ExecuteTemplate(w, "login.html", "Неверный email или пароль")
+		if mail == "" || pass == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "login.html", "Заполните все поля")
 			return
 		}
 
-		err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
+		u, err := h.Repo.GetUserByEmail(mail)
 		if err != nil {
-			_ = h.Tpl.ExecuteTemplate(w, "login.html", "Неверный email или пароль")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "login.html", "Неверные данные для входа")
 			return
 		}
 
-		sessionID := generateSessionID()
-		expiresAt := time.Now().Add(24 * time.Hour)
-		_ = h.Repo.CreateSession(sessionID, user.ID, expiresAt)
+		if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(pass)); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = h.Tpl.ExecuteTemplate(w, "login.html", "Неверные данные для входа")
+			return
+		}
+
+		sid := makeToken()
+		exp := time.Now().Add(24 * time.Hour)
+		if err := h.Repo.CreateSession(sid, u.ID, exp); err != nil {
+			http.Error(w, "Ошибка сессии", http.StatusInternalServerError)
+			return
+		}
 
 		http.SetCookie(w, &http.Cookie{
 			Name:     "session_id",
-			Value:    sessionID,
-			Expires:  expiresAt,
+			Value:    sid,
+			Expires:  exp,
 			Path:     "/",
 			HttpOnly: true,
 		})
@@ -126,9 +156,8 @@ func (h *RecordHandler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RecordHandler) Logout(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie("session_id")
-	if err == nil {
-		_ = h.Repo.DeleteSession(cookie.Value)
+	if c, err := r.Cookie("session_id"); err == nil {
+		_ = h.Repo.DeleteSession(c.Value)
 	}
 
 	http.SetCookie(w, &http.Cookie{
@@ -142,61 +171,125 @@ func (h *RecordHandler) Logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RecordHandler) Index(w http.ResponseWriter, r *http.Request) {
-	userID := r.Context().Value(userIDKey).(int)
-
-	if r.Method == "GET" {
-		categoryID := r.URL.Query().Get("category")
-		dateFrom := r.URL.Query().Get("from")
-		dateTo := r.URL.Query().Get("to")
-
-		list, err := h.Repo.GetAll(userID, categoryID, dateFrom, dateTo)
-		if err != nil {
-			http.Error(w, "Ошибка базы данных", http.StatusInternalServerError)
-			return
-		}
-
-		categories, err := h.Repo.GetAllCategories()
-		if err != nil {
-			http.Error(w, "Ошибка загрузки категорий", http.StatusInternalServerError)
-			return
-		}
-
-		data := IndexPageData{
-			Records:          list,
-			Categories:       categories,
-			SelectedCategory: categoryID,
-			DateFrom:         dateFrom,
-			DateTo:           dateTo,
-		}
-
-		_ = h.Tpl.ExecuteTemplate(w, "layout.html", data)
+	if r.URL.Path != "/" {
+		w.WriteHeader(http.StatusNotFound)
+		_ = h.Tpl.ExecuteTemplate(w, "404.html", nil)
 		return
 	}
 
-	if r.Method == "POST" {
-		priceStr := r.FormValue("price")
-		item := r.FormValue("item")
-		day := r.FormValue("day")
-		catIDStr := r.FormValue("category_id")
+	uid := r.Context().Value(uidKey).(int)
 
-		price, _ := strconv.ParseFloat(priceStr, 64)
-		categoryID, _ := strconv.Atoi(catIDStr)
+	if r.Method == http.MethodGet {
+		catID := r.URL.Query().Get("category")
+		from := r.URL.Query().Get("from")
+		to := r.URL.Query().Get("to")
 
-		_ = h.Repo.Create(userID, price, item, day, categoryID)
+		items, err := h.Repo.GetAll(uid, catID, from, to)
+		if err != nil {
+			http.Error(w, "Ошибка чтения базы", http.StatusInternalServerError)
+			return
+		}
+
+		cats, err := h.Repo.GetAllCategories()
+		if err != nil {
+			http.Error(w, "Ошибка чтения категорий", http.StatusInternalServerError)
+			return
+		}
+
+		viewData := HomeViewData{
+			Records:          items,
+			Categories:       cats,
+			SelectedCategory: catID,
+			DateFrom:         from,
+			DateTo:           to,
+		}
+
+		_ = h.Tpl.ExecuteTemplate(w, "layout.html", viewData)
+		return
+	}
+
+	if r.Method == http.MethodPost {
+		priceRaw := strings.TrimSpace(r.FormValue("price"))
+		itemText := strings.TrimSpace(r.FormValue("item"))
+		dayText := strings.TrimSpace(r.FormValue("day"))
+		catRaw := r.FormValue("category_id")
+
+		priceVal, errPrice := strconv.ParseFloat(priceRaw, 64)
+		catVal, errCat := strconv.Atoi(catRaw)
+
+		var msg string
+		if errPrice != nil || priceVal <= 0 {
+			msg = "Сумма должна быть больше нуля"
+		} else if itemText == "" {
+			msg = "Укажите название покупки"
+		} else if _, err := time.Parse("2006-01-02", dayText); err != nil {
+			msg = "Выберите корректную дату"
+		} else if errCat != nil {
+			msg = "Некорректная категория"
+		} else {
+			ok, err := h.Repo.CategoryExists(catVal)
+			if err != nil {
+				http.Error(w, "Ошибка проверки категории", http.StatusInternalServerError)
+				return
+			}
+			if !ok {
+				msg = "Такой категории нет"
+			}
+		}
+
+		if msg != "" {
+			items, _ := h.Repo.GetAll(uid, "", "", "")
+			cats, _ := h.Repo.GetAllCategories()
+
+			w.WriteHeader(http.StatusBadRequest)
+			viewData := HomeViewData{
+				Records:    items,
+				Categories: cats,
+				ErrText:    msg,
+				ValPrice:   priceRaw,
+				ValItem:    itemText,
+				ValDay:     dayText,
+				ValCatID:   catVal,
+			}
+			_ = h.Tpl.ExecuteTemplate(w, "layout.html", viewData)
+			return
+		}
+
+		if err := h.Repo.Create(uid, priceVal, itemText, dayText, catVal); err != nil {
+			http.Error(w, "Не удалось сохранить запись", http.StatusInternalServerError)
+			return
+		}
 
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+
+	http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
 }
 
 func (h *RecordHandler) Remove(w http.ResponseWriter, r *http.Request) {
-	userID := r.Context().Value(userIDKey).(int)
-
-	if r.Method == "POST" {
-		idStr := r.FormValue("id")
-		id, _ := strconv.Atoi(idStr)
-		_ = h.Repo.Delete(id, userID)
+	if r.Method != http.MethodPost {
+		http.Error(w, "Метод не поддерживается", http.StatusMethodNotAllowed)
+		return
 	}
+
+	uid := r.Context().Value(uidKey).(int)
+	recID, err := strconv.Atoi(r.FormValue("id"))
+	if err != nil || recID <= 0 {
+		http.Error(w, "Неверный идентификатор", http.StatusBadRequest)
+		return
+	}
+
+	err = h.Repo.Delete(recID, uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Запись не найдена", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Ошибка при удалении", http.StatusInternalServerError)
+		return
+	}
+
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -205,38 +298,38 @@ func (h *RecordHandler) StatsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RecordHandler) StatsByCategoryAPI(w http.ResponseWriter, r *http.Request) {
-	userID := r.Context().Value(userIDKey).(int)
-	dateFrom := r.URL.Query().Get("from")
-	dateTo := r.URL.Query().Get("to")
+	uid := r.Context().Value(uidKey).(int)
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
 
-	stats, err := h.Repo.GetStatsByCategory(userID, dateFrom, dateTo)
+	res, err := h.Repo.GetStatsByCategory(uid, from, to)
 	if err != nil {
-		http.Error(w, "Ошибка расчёта статистики", http.StatusInternalServerError)
+		http.Error(w, "Ошибка статистики", http.StatusInternalServerError)
 		return
 	}
 
-	if stats == nil {
-		stats = []models.CategoryStat{}
+	if res == nil {
+		res = []models.CategoryStat{}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(stats)
+	_ = json.NewEncoder(w).Encode(res)
 }
 
 func (h *RecordHandler) StatsByMonthAPI(w http.ResponseWriter, r *http.Request) {
-	userID := r.Context().Value(userIDKey).(int)
-	year := r.URL.Query().Get("year")
+	uid := r.Context().Value(uidKey).(int)
+	yr := r.URL.Query().Get("year")
 
-	stats, err := h.Repo.GetStatsByMonth(userID, year)
+	res, err := h.Repo.GetStatsByMonth(uid, yr)
 	if err != nil {
-		http.Error(w, "Ошибка расчёта статистики", http.StatusInternalServerError)
+		http.Error(w, "Ошибка статистики", http.StatusInternalServerError)
 		return
 	}
 
-	if stats == nil {
-		stats = []models.MonthStat{}
+	if res == nil {
+		res = []models.MonthStat{}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(stats)
+	_ = json.NewEncoder(w).Encode(res)
 }
