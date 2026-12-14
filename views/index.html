@@ -1,36 +1,38 @@
 {{define "content"}}
 
-<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-    <a href="/stats" style="font-weight: bold; color: #16a085; text-decoration: none;">Статистика (графики)</a>
-    <form action="/logout" method="POST" style="display:inline;">
-        <button type="submit" class="btn-remove">Выйти из аккаунта</button>
+<div class="navbar">
+    <div class="nav-links">
+        <a href="/">Список трат</a>
+        <a href="/stats">Статистика</a>
+        <a href="/export">Экспорт в CSV</a>
+    </div>
+    <form action="/logout" method="POST" style="margin:0;">
+        <button type="submit" class="btn-remove">Выйти</button>
     </form>
 </div>
 
 <h3>Добавить новую трату</h3>
 
 {{if .ErrText}}
-    <p style="color: #c0392b; background: #fadbd8; padding: 10px; border: 1px solid #e74c3c; border-radius: 5px;">
-        Ошибка: {{.ErrText}}
-    </p>
+    <p class="error-box">Ошибка: {{.ErrText}}</p>
 {{end}}
 
 <form action="/" method="POST">
-    <label>Сумма (руб.):</label><br>
-    <input type="number" step="0.01" name="price" value="{{.ValPrice}}" required placeholder="350.00"><br>
+    <label>Сумма (руб.):</label>
+    <input type="number" step="0.01" name="price" value="{{.ValPrice}}" required placeholder="350.00">
 
-    <label>Категория:</label><br>
+    <label>Категория:</label>
     <select name="category_id" required>
         {{range .Categories}}
             <option value="{{.ID}}" {{if eq .ID $.ValCatID}}selected{{end}}>{{.Name}}</option>
         {{end}}
-    </select><br>
+    </select>
 
-    <label>На что потрачено:</label><br>
-    <input type="text" name="item" value="{{.ValItem}}" required placeholder="Продукты в магазине"><br>
+    <label>На что потрачено:</label>
+    <input type="text" name="item" value="{{.ValItem}}" required placeholder="Продукты в магазине">
 
-    <label>Дата:</label><br>
-    <input type="date" name="day" value="{{.ValDay}}" required><br>
+    <label>Дата:</label>
+    <input type="date" name="day" value="{{.ValDay}}" required>
 
     <button type="submit" class="btn-add">Сохранить</button>
 </form>
@@ -58,36 +60,38 @@
 </form>
 
 <h3>Список текущих трат</h3>
-<table>
-    <thead>
-        <tr>
-            <th>Сумма</th>
-            <th>Категория</th>
-            <th>Покупка</th>
-            <th>Дата</th>
-            <th>Удаление</th>
-        </tr>
-    </thead>
-    <tbody>
-        {{range .Records}}
-        <tr>
-            <td>{{.Price}} руб.</td>
-            <td>{{.CategoryName}}</td>
-            <td>{{.Item}}</td>
-            <td>{{.Day}}</td>
-            <td>
-                <form action="/remove" method="POST" style="margin:0; padding:0; display:inline;">
-                    <input type="hidden" name="id" value="{{.ID}}">
-                    <button type="submit" class="btn-remove" onclick="return confirm('Удалить запись?')">Удалить</button>
-                </form>
-            </td>
-        </tr>
-        {{else}}
-        <tr>
-            <td colspan="5" style="text-align: center; color: #7f8c8d;">Записей не найдено.</td>
-        </tr>
-        {{end}}
-    </tbody>
-</table>
+<div class="table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th>Сумма</th>
+                <th>Категория</th>
+                <th>Покупка</th>
+                <th>Дата</th>
+                <th>Удаление</th>
+            </tr>
+        </thead>
+        <tbody>
+            {{range .Records}}
+            <tr>
+                <td>{{.Price}} руб.</td>
+                <td>{{.CategoryName}}</td>
+                <td>{{.Item}}</td>
+                <td>{{.Day}}</td>
+                <td>
+                    <form action="/remove" method="POST" style="margin:0; display:inline;">
+                        <input type="hidden" name="id" value="{{.ID}}">
+                        <button type="submit" class="btn-remove" onclick="return confirm('Удалить запись?')">Удалить</button>
+                    </form>
+                </td>
+            </tr>
+            {{else}}
+            <tr>
+                <td colspan="5" style="text-align: center; color: #7f8c8d;">Записей не найдено.</td>
+            </tr>
+            {{end}}
+        </tbody>
+    </table>
+</div>
 
 {{end}}

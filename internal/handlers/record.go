@@ -2,11 +2,15 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"strconv"
@@ -23,8 +27,9 @@ type ctxKey string
 const uidKey ctxKey = "userID"
 
 type RecordHandler struct {
-	Repo *repository.RecordRepository
-	Tpl  *template.Template
+	Repo   *repository.RecordRepository
+	Tpl    *template.Template
+	Secret string
 }
 
 type HomeViewData struct {
@@ -40,14 +45,17 @@ type HomeViewData struct {
 	ValCatID         int
 }
 
-func NewRecordHandler(repo *repository.RecordRepository, tpl *template.Template) *RecordHandler {
-	return &RecordHandler{Repo: repo, Tpl: tpl}
+func NewRecordHandler(repo *repository.RecordRepository, tpl *template.Template, secret string) *RecordHandler {
+	return &RecordHandler{Repo: repo, Tpl: tpl, Secret: secret}
 }
 
-func makeToken() string {
+func (h *RecordHandler) makeToken(userID int) string {
 	buf := make([]byte, 16)
 	_, _ = rand.Read(buf)
-	return hex.EncodeToString(buf)
+	raw := fmt.Sprintf("%d:%s", userID, hex.EncodeToString(buf))
+	mac := hmac.New(sha256.New, []byte(h.Secret))
+	_, _ = mac.Write([]byte(raw))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (h *RecordHandler) AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
@@ -136,7 +144,7 @@ func (h *RecordHandler) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		sid := makeToken()
+		sid := h.makeToken(u.ID)
 		exp := time.Now().Add(24 * time.Hour)
 		if err := h.Repo.CreateSession(sid, u.ID, exp); err != nil {
 			http.Error(w, "Ошибка сессии", http.StatusInternalServerError)
@@ -291,6 +299,39 @@ func (h *RecordHandler) Remove(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (h *RecordHandler) ExportCSV(w http.ResponseWriter, r *http.Request) {
+	uid := r.Context().Value(uidKey).(int)
+
+	items, err := h.Repo.GetAll(uid, "", "", "")
+	if err != nil {
+		http.Error(w, "Ошибка выгрузки данных", http.StatusInternalServerError)
+		return
+	}
+
+	filename := fmt.Sprintf("expenses_%s.csv", time.Now().Format("2006-01-02"))
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+
+	_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
+
+	writer := csv.NewWriter(w)
+	writer.Comma = ';'
+	defer writer.Flush()
+
+	_ = writer.Write([]string{"ID", "Сумма", "Категория", "Описание", "Дата"})
+
+	for _, rec := range items {
+		row := []string{
+			strconv.Itoa(rec.ID),
+			fmt.Sprintf("%.2f", rec.Price),
+			rec.CategoryName,
+			rec.Item,
+			rec.Day,
+		}
+		_ = writer.Write(row)
+	}
 }
 
 func (h *RecordHandler) StatsPage(w http.ResponseWriter, r *http.Request) {

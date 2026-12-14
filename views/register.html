@@ -2,25 +2,20 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Регистрация — Wallet Pulse</title>
-    <style>
-        body { font-family: Verdana, sans-serif; background: #e8f4f2; margin: 30px; color: #1b3b36; }
-        .container { max-width: 450px; margin: 40px auto; background: #ffffff; padding: 25px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
-        h2 { color: #0e6251; border-bottom: 2px solid #1abc9c; padding-bottom: 8px; }
-        input { width: 95%; padding: 8px; margin: 6px 0 12px 0; border: 1px solid #b2d8d0; border-radius: 5px; }
-        .btn-add { background: #16a085; color: white; border: none; padding: 10px 18px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; }
-    </style>
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-    <div class="container">
+    <div class="container auth-container">
         <h2>Регистрация</h2>
-        {{if .}}<p style="color: #e74c3c;">{{.}}</p>{{end}}
+        {{if .}}<p class="error-box">{{.}}</p>{{end}}
         <form action="/register" method="POST">
-            <label>Email:</label><br>
-            <input type="email" name="email" required><br>
-            <label>Пароль:</label><br>
-            <input type="password" name="password" required><br>
-            <button type="submit" class="btn-add">Создать аккаунт</button>
+            <label>Email:</label>
+            <input type="email" name="email" required>
+            <label>Пароль:</label>
+            <input type="password" name="password" required>
+            <button type="submit" class="btn-add btn-full">Создать аккаунт</button>
         </form>
         <p>Уже есть аккаунт? <a href="/login">Войти</a></p>
     </div>

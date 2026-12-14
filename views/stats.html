@@ -2,23 +2,23 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Статистика — Wallet Pulse</title>
-    <script src="https://jsdelivr.net"></script>
-    <style>
-        body { font-family: Verdana, sans-serif; background: #e8f4f2; margin: 30px; color: #1b3b36; }
-        .container { max-width: 900px; margin: 0 auto; background: #ffffff; padding: 25px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
-        h2, h3 { color: #0e6251; border-bottom: 2px solid #1abc9c; padding-bottom: 8px; }
-        .charts-grid { display: flex; flex-wrap: wrap; gap: 25px; margin-top: 20px; }
-        .chart-card { flex: 1; min-width: 350px; border: 1px solid #d5e8e4; padding: 15px; border-radius: 8px; }
-        .filter-panel { background: #f2fbf9; padding: 10px; border-radius: 6px; margin-bottom: 15px; }
-        .btn-add { background: #16a085; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
-    </style>
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
     <div class="container">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-            <h2>Статистика расходов</h2>
-            <a href="/" style="color: #16a085; text-decoration: none; font-weight: bold;">← Назад к журналу</a>
+        <h2>Wallet Pulse — Статистика расходов</h2>
+
+        <div class="navbar">
+            <div class="nav-links">
+                <a href="/">Список трат</a>
+                <a href="/stats">Статистика</a>
+                <a href="/export">Экспорт в CSV</a>
+            </div>
+            <form action="/logout" method="POST" style="margin:0;">
+                <button type="submit" class="btn-remove">Выйти</button>
+            </form>
         </div>
 
         <div class="charts-grid">
@@ -29,71 +29,91 @@
                     <label>До: <input type="date" id="dateTo"></label>
                     <button class="btn-add" onclick="loadCategoryChart()">Обновить</button>
                 </div>
-                <canvas id="categoryChart"></canvas>
+                <canvas id="categoryChart" width="380" height="260"></canvas>
+                <div id="categoryLegend" style="margin-top: 10px; font-size: 13px;"></div>
             </div>
 
             <div class="chart-card">
                 <h3>Расходы по месяцам</h3>
                 <div class="filter-panel">
-                    <label>Год: <input type="number" id="yearInput" value="2026" style="width: 80px;"></label>
+                    <label>Год: <input type="number" id="yearInput" value="2026" style="width: 85px;"></label>
                     <button class="btn-add" onclick="loadMonthChart()">Обновить</button>
                 </div>
-                <canvas id="monthChart"></canvas>
+                <canvas id="monthChart" width="380" height="260"></canvas>
             </div>
         </div>
     </div>
 
     <script>
-        let catChart = null;
-        let monthChart = null;
+        const palette = ['#16a085', '#2ecc71', '#3498db', '#f39c12', '#9b59b6'];
 
         async function loadCategoryChart() {
             const from = document.getElementById('dateFrom').value;
             const to = document.getElementById('dateTo').value;
-            
             const res = await fetch(`/api/stats/by-category?from=${from}&to=${to}`);
             const data = await res.json();
 
-            const labels = data.map(item => item.category);
-            const totals = data.map(item => item.total);
+            const canvas = document.getElementById('categoryChart');
+            const ctx = canvas.getContext('2d');
+            const legend = document.getElementById('categoryLegend');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            legend.innerHTML = '';
 
-            const ctx = document.getElementById('categoryChart').getContext('2d');
-            if (catChart) catChart.destroy();
+            const sum = data.reduce((acc, item) => acc + item.total, 0);
+            if (sum === 0) {
+                ctx.fillStyle = '#7f8c8d';
+                ctx.font = '14px Verdana';
+                ctx.fillText('Нет данных за выбранный период', 65, 130);
+                return;
+            }
 
-            catChart = new Chart(ctx, {
-                type: 'pie',
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        data: totals,
-                        backgroundColor: ['#16a085', '#2ecc71', '#3498db', '#f39c12', '#9b59b6']
-                    }]
-                }
+            let start = 0;
+            data.forEach((item, idx) => {
+                const angle = (item.total / sum) * 2 * Math.PI;
+                const color = palette[idx % palette.length];
+                ctx.beginPath();
+                ctx.moveTo(190, 130);
+                ctx.arc(190, 130, 105, start, start + angle);
+                ctx.closePath();
+                ctx.fillStyle = color;
+                ctx.fill();
+                start += angle;
+
+                legend.innerHTML += `<span style="display:inline-block;margin-right:12px;"><b style="color:${color};">■</b> ${item.category}: ${item.total} руб.</span>`;
             });
         }
 
         async function loadMonthChart() {
             const year = document.getElementById('yearInput').value;
-
             const res = await fetch(`/api/stats/by-month?year=${year}`);
             const data = await res.json();
 
-            const labels = data.map(item => item.month);
-            const totals = data.map(item => item.total);
+            const canvas = document.getElementById('monthChart');
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-            const ctx = document.getElementById('monthChart').getContext('2d');
-            if (monthChart) monthChart.destroy();
+            if (data.length === 0) {
+                ctx.fillStyle = '#7f8c8d';
+                ctx.font = '14px Verdana';
+                ctx.fillText('Нет данных за выбранный год', 75, 130);
+                return;
+            }
 
-            monthChart = new Chart(ctx, {
-                type: 'bar',
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        label: 'Сумма трат (руб.)',
-                        data: totals,
-                        backgroundColor: '#16a085'
-                    }]
-                }
+            const maxVal = Math.max(...data.map(d => d.total));
+            const barWidth = Math.min(50, Math.floor((canvas.width - 60) / data.length) - 10);
+
+            data.forEach((item, idx) => {
+                const h = (item.total / maxVal) * 180;
+                const x = 40 + idx * (barWidth + 15);
+                const y = 220 - h;
+
+                ctx.fillStyle = '#16a085';
+                ctx.fillRect(x, y, barWidth, h);
+
+                ctx.fillStyle = '#1b3b36';
+                ctx.font = '11px Verdana';
+                ctx.fillText(item.month, x, 240);
+                ctx.fillText(Math.round(item.total), x, y - 5);
             });
         }
 

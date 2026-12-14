@@ -5,14 +5,51 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"os"
+	"strings"
 	"wallet-pulse/internal/handlers"
 	"wallet-pulse/internal/repository"
 
 	_ "modernc.org/sqlite"
 )
 
+func loadEnvFile(filename string) {
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) == 2 {
+			_ = os.Setenv(strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]))
+		}
+	}
+}
+
 func main() {
-	db, err := sql.Open("sqlite", "wallet.db")
+	loadEnvFile(".env")
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	dbPath := os.Getenv("DB_PATH")
+	if dbPath == "" {
+		dbPath = "wallet.db"
+	}
+
+	secret := os.Getenv("SESSION_SECRET")
+	if secret == "" {
+		secret = "default-secret-key"
+	}
+
+	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -63,17 +100,21 @@ func main() {
 	tpl := template.Must(template.ParseGlob("views/*.html"))
 
 	repo := repository.NewRecordRepository(db)
-	h := handlers.NewRecordHandler(repo, tpl)
+	h := handlers.NewRecordHandler(repo, tpl, secret)
+
+	fs := http.FileServer(http.Dir("static"))
+	http.Handle("/static/", http.StripPrefix("/static/", fs))
 
 	http.HandleFunc("/register", h.Register)
 	http.HandleFunc("/login", h.Login)
 	http.HandleFunc("/logout", h.Logout)
 	http.HandleFunc("/", h.AuthMiddleware(h.Index))
 	http.HandleFunc("/remove", h.AuthMiddleware(h.Remove))
+	http.HandleFunc("/export", h.AuthMiddleware(h.ExportCSV))
 	http.HandleFunc("/stats", h.AuthMiddleware(h.StatsPage))
 	http.HandleFunc("/api/stats/by-category", h.AuthMiddleware(h.StatsByCategoryAPI))
 	http.HandleFunc("/api/stats/by-month", h.AuthMiddleware(h.StatsByMonthAPI))
 
-	fmt.Println("Сервер шестого этапа запущен на http://localhost:8080")
-	_ = http.ListenAndServe(":8080", nil)
+	fmt.Printf("Сервер запущен на http://localhost:%s\n", port)
+	_ = http.ListenAndServe(":"+port, nil)
 }
